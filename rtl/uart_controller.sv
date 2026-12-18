@@ -6,11 +6,11 @@
 //
 // Features:
 // - APB slave interface for register access (no wait states)
-// - Run-time baud divider (BAUD register, clock cycles per bit) for TX
-// - Run-time parity for TX (CTRL bits 3 and 4); parameters set their reset values
+// - Run-time baud divider (BAUD register, clock cycles per bit)
+// - Run-time parity (CTRL bits 3 and 4); parameters set their reset values
 // - TX/RX FIFOs with configurable depth
 // - Interrupt support for TX empty and RX full conditions
-// - Error detection and reporting
+// - Sticky parity, frame and overrun errors, cleared by reading STAT
 //
 // Author: shivaram@vyges.com
 // License: Apache-2.0
@@ -77,7 +77,7 @@ module uart_controller #(
     logic [15:0] baud_q;
     logic [31:0] fifo_q;
     logic [1:0]  int_en_q;
-    logic        stat_parity_err, stat_frame_err, stat_overrun_err;
+    logic        parity_err_q, frame_err_q, overrun_err_q;
 
     logic        ctrl_enable, ctrl_tx_enable, ctrl_rx_enable;
     logic        int_tx_empty_pend, int_rx_full_pend;
@@ -95,7 +95,7 @@ module uart_controller #(
     // UART transmitter/receiver signals
     logic        uart_tx_busy, uart_rx_busy;
     logic        uart_tx_start, uart_rx_done;
-    logic [7:0]  uart_rx_data;
+    logic [DATA_WIDTH-1:0] uart_rx_data;
     logic        uart_rx_parity_err, uart_rx_frame_err;
 
     assign apb_access = psel_i && penable_i;
@@ -139,7 +139,7 @@ module uart_controller #(
         if (apb_read) begin
             case (paddr_i)
                 CTRL_REG_ADDR:   prdata_o = {27'h0, ctrl_q};
-                STAT_REG_ADDR:   prdata_o = {25'h0, stat_overrun_err, stat_frame_err, stat_parity_err,
+                STAT_REG_ADDR:   prdata_o = {25'h0, overrun_err_q, frame_err_q, parity_err_q,
                                              rx_fifo_empty, tx_fifo_full, uart_rx_busy, uart_tx_busy};
                 RXDATA_REG_ADDR: prdata_o = {24'h0, rx_fifo_data_out};
                 BAUD_REG_ADDR:   prdata_o = {16'h0, baud_q};
@@ -150,10 +150,23 @@ module uart_controller #(
         end
     end
 
-    // Error status
-    assign stat_parity_err  = uart_rx_parity_err;
-    assign stat_frame_err   = uart_rx_frame_err;
-    assign stat_overrun_err = uart_rx_done && rx_fifo_full;
+    // Sticky receive errors: set by the receiver, cleared by a read of STAT.
+    always_ff @(posedge pclk_i or negedge presetn_i) begin
+        if (!presetn_i) begin
+            parity_err_q  <= 1'b0;
+            frame_err_q   <= 1'b0;
+            overrun_err_q <= 1'b0;
+        end else begin
+            if (apb_read && paddr_i == STAT_REG_ADDR) begin
+                parity_err_q  <= 1'b0;
+                frame_err_q   <= 1'b0;
+                overrun_err_q <= 1'b0;
+            end
+            if (uart_rx_parity_err)            parity_err_q  <= 1'b1;
+            if (uart_rx_frame_err)             frame_err_q   <= 1'b1;
+            if (uart_rx_done && rx_fifo_full)  overrun_err_q <= 1'b1;
+        end
+    end
 
     assign ctrl_enable    = ctrl_q[CTRL_ENABLE_BIT];
     assign ctrl_tx_enable = ctrl_q[CTRL_TX_ENABLE_BIT];
@@ -164,7 +177,7 @@ module uart_controller #(
     assign tx_fifo_rd_en = uart_tx_start;
 
     // RX FIFO control
-    assign rx_fifo_wr_en = uart_rx_done && !rx_fifo_full;
+    assign rx_fifo_wr_en = uart_rx_done;
     assign rx_fifo_rd_en = apb_read && (paddr_i == RXDATA_REG_ADDR);
 
     // Interrupt generation
@@ -200,7 +213,7 @@ module uart_controller #(
         .reset_n_i(presetn_i),
         .wr_en_i(rx_fifo_wr_en),
         .rd_en_i(rx_fifo_rd_en),
-        .data_in_i(uart_rx_data),
+        .data_in_i(8'(uart_rx_data)),
         .data_out_o(rx_fifo_data_out),
         .full_o(rx_fifo_full),
         .empty_o(rx_fifo_empty)
@@ -238,8 +251,11 @@ module uart_controller #(
     ) uart_rx_inst (
         .clk_i(pclk_i),
         .reset_n_i(presetn_i),
-        .enable_i(ctrl_enable),
+        .enable_i(ctrl_enable && ctrl_rx_enable),
         .rx_i(uart_rx_i),
+        .baud_div_i(baud_q),
+        .parity_en_i(ctrl_q[CTRL_PARITY_EN_BIT]),
+        .parity_odd_i(ctrl_q[CTRL_PARITY_ODD_BIT]),
         .data_o(uart_rx_data),
         .done_o(uart_rx_done),
         .busy_o(uart_rx_busy),
