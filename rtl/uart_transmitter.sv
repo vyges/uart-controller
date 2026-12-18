@@ -46,11 +46,11 @@ module uart_transmitter #(
     
     // State machine states
     typedef enum logic [2:0] {
-        IDLE,
-        START_BIT,
-        DATA_BITS,
-        PARITY_BIT,
-        STOP_BITS
+        TX_IDLE,
+        TX_START_BIT,
+        TX_DATA_BITS,
+        TX_PARITY_BIT,
+        TX_STOP_BITS
     } tx_state_t;
     
     // Internal signals
@@ -63,8 +63,8 @@ module uart_transmitter #(
     logic parity_bit;
     
     // Output assignments
-    assign busy_o = (tx_state != IDLE);
-    assign tx_o = (tx_state == IDLE) ? 1'b1 : tx_frame[0];
+    assign busy_o = (tx_state != TX_IDLE);
+    assign tx_o = (tx_state == TX_IDLE) ? 1'b1 : tx_frame[0];
     
     // Baud rate counter
     always_ff @(posedge clk_i or negedge reset_n_i) begin
@@ -72,7 +72,7 @@ module uart_transmitter #(
             bit_counter <= '0;
             bit_tick <= 1'b0;
         end else begin
-            if (tx_state == IDLE) begin
+            if (tx_state == TX_IDLE) begin
                 bit_counter <= '0;
                 bit_tick <= 1'b0;
             end else begin
@@ -92,7 +92,7 @@ module uart_transmitter #(
         if (!reset_n_i) begin
             frame_counter <= '0;
         end else begin
-            if (tx_state == IDLE) begin
+            if (tx_state == TX_IDLE) begin
                 frame_counter <= '0;
             end else if (bit_tick) begin
                 if (frame_counter == FRAME_BITS - 1) begin
@@ -109,7 +109,7 @@ module uart_transmitter #(
         if (!reset_n_i) begin
             tx_data_reg <= '0;
         end else begin
-            if (start_i && tx_state == IDLE) begin
+            if (start_i && tx_state == TX_IDLE) begin
                 tx_data_reg <= data_i;
             end
         end
@@ -141,7 +141,7 @@ module uart_transmitter #(
     // State machine
     always_ff @(posedge clk_i or negedge reset_n_i) begin
         if (!reset_n_i) begin
-            tx_state <= IDLE;
+            tx_state <= TX_IDLE;
         end else begin
             tx_state <= tx_next_state;
         end
@@ -152,42 +152,42 @@ module uart_transmitter #(
         tx_next_state = tx_state;
         
         case (tx_state)
-            IDLE: begin
+            TX_IDLE: begin
                 if (start_i && enable_i) begin
-                    tx_next_state = START_BIT;
+                    tx_next_state = TX_START_BIT;
                 end
             end
             
-            START_BIT: begin
+            TX_START_BIT: begin
                 if (bit_tick) begin
-                    tx_next_state = DATA_BITS;
+                    tx_next_state = TX_DATA_BITS;
                 end
             end
             
-            DATA_BITS: begin
+            TX_DATA_BITS: begin
                 if (bit_tick && (frame_counter == DATA_WIDTH - 1)) begin
                     if (PARITY_ENABLE) begin
-                        tx_next_state = PARITY_BIT;
+                        tx_next_state = TX_PARITY_BIT;
                     end else begin
-                        tx_next_state = STOP_BITS;
+                        tx_next_state = TX_STOP_BITS;
                     end
                 end
             end
             
-            PARITY_BIT: begin
+            TX_PARITY_BIT: begin
                 if (bit_tick) begin
-                    tx_next_state = STOP_BITS;
+                    tx_next_state = TX_STOP_BITS;
                 end
             end
             
-            STOP_BITS: begin
+            TX_STOP_BITS: begin
                 if (bit_tick && (frame_counter == FRAME_BITS - 1)) begin
-                    tx_next_state = IDLE;
+                    tx_next_state = TX_IDLE;
                 end
             end
             
             default: begin
-                tx_next_state = IDLE;
+                tx_next_state = TX_IDLE;
             end
         endcase
     end

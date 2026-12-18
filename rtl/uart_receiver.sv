@@ -50,11 +50,11 @@ module uart_receiver #(
     
     // State machine states
     typedef enum logic [2:0] {
-        IDLE,
-        START_BIT,
-        DATA_BITS,
-        PARITY_BIT,
-        STOP_BITS
+        RX_IDLE,
+        RX_START_BIT,
+        RX_DATA_BITS,
+        RX_PARITY_BIT,
+        RX_STOP_BITS
     } rx_state_t;
     
     // Internal signals
@@ -71,7 +71,7 @@ module uart_receiver #(
     logic done_pulse;
     
     // Output assignments
-    assign busy_o = (rx_state != IDLE);
+    assign busy_o = (rx_state != RX_IDLE);
     assign data_o = rx_data_out;
     assign done_o = done_pulse;
     
@@ -93,7 +93,7 @@ module uart_receiver #(
             bit_tick <= 1'b0;
             sample_tick <= 1'b0;
         end else begin
-            if (rx_state == IDLE) begin
+            if (rx_state == RX_IDLE) begin
                 bit_counter <= '0;
                 bit_tick <= 1'b0;
                 sample_tick <= 1'b0;
@@ -120,7 +120,7 @@ module uart_receiver #(
         if (!reset_n_i) begin
             frame_counter <= '0;
         end else begin
-            if (rx_state == IDLE) begin
+            if (rx_state == RX_IDLE) begin
                 frame_counter <= '0;
             end else if (bit_tick) begin
                 if (frame_counter == FRAME_BITS - 1) begin
@@ -137,7 +137,7 @@ module uart_receiver #(
         if (!reset_n_i) begin
             rx_data_reg <= '0;
         end else begin
-            if (sample_tick && (rx_state == DATA_BITS)) begin
+            if (sample_tick && (rx_state == RX_DATA_BITS)) begin
                 rx_data_reg <= {rx_sync, rx_data_reg[DATA_WIDTH-1:1]};
             end
         end
@@ -149,10 +149,10 @@ module uart_receiver #(
             parity_bit <= 1'b0;
             expected_parity <= 1'b0;
         end else begin
-            if (sample_tick && (rx_state == PARITY_BIT)) begin
+            if (sample_tick && (rx_state == RX_PARITY_BIT)) begin
                 parity_bit <= rx_sync;
             end
-            if (rx_state == DATA_BITS && (frame_counter == DATA_WIDTH - 1)) begin
+            if (rx_state == RX_DATA_BITS && (frame_counter == DATA_WIDTH - 1)) begin
                 if (PARITY_TYPE == "even") begin
                     expected_parity <= ^rx_data_reg;
                 end else begin
@@ -167,9 +167,9 @@ module uart_receiver #(
         if (!reset_n_i) begin
             frame_valid <= 1'b0;
         end else begin
-            if (rx_state == STOP_BITS && sample_tick) begin
+            if (rx_state == RX_STOP_BITS && sample_tick) begin
                 frame_valid <= rx_sync; // Check if stop bit is high
-            end else if (rx_state == IDLE) begin
+            end else if (rx_state == RX_IDLE) begin
                 frame_valid <= 1'b0;
             end
         end
@@ -181,7 +181,7 @@ module uart_receiver #(
             rx_data_out <= '0;
             done_pulse <= 1'b0;
         end else begin
-            if (rx_state == STOP_BITS && bit_tick && (frame_counter == FRAME_BITS - 1)) begin
+            if (rx_state == RX_STOP_BITS && bit_tick && (frame_counter == FRAME_BITS - 1)) begin
                 if (frame_valid) begin
                     rx_data_out <= rx_data_reg;
                     done_pulse <= 1'b1;
@@ -200,14 +200,14 @@ module uart_receiver #(
             parity_err_o <= 1'b0;
             frame_err_o <= 1'b0;
         end else begin
-            if (rx_state == STOP_BITS && bit_tick && (frame_counter == FRAME_BITS - 1)) begin
+            if (rx_state == RX_STOP_BITS && bit_tick && (frame_counter == FRAME_BITS - 1)) begin
                 if (PARITY_ENABLE) begin
                     parity_err_o <= (parity_bit != expected_parity);
                 end else begin
                     parity_err_o <= 1'b0;
                 end
                 frame_err_o <= !frame_valid;
-            end else if (rx_state == IDLE) begin
+            end else if (rx_state == RX_IDLE) begin
                 parity_err_o <= 1'b0;
                 frame_err_o <= 1'b0;
             end
@@ -217,7 +217,7 @@ module uart_receiver #(
     // State machine
     always_ff @(posedge clk_i or negedge reset_n_i) begin
         if (!reset_n_i) begin
-            rx_state <= IDLE;
+            rx_state <= RX_IDLE;
         end else begin
             rx_state <= rx_next_state;
         end
@@ -228,42 +228,42 @@ module uart_receiver #(
         rx_next_state = rx_state;
         
         case (rx_state)
-            IDLE: begin
+            RX_IDLE: begin
                 if (enable_i && !rx_sync && rx_prev) begin // Falling edge detection
-                    rx_next_state = START_BIT;
+                    rx_next_state = RX_START_BIT;
                 end
             end
             
-            START_BIT: begin
+            RX_START_BIT: begin
                 if (bit_tick) begin
-                    rx_next_state = DATA_BITS;
+                    rx_next_state = RX_DATA_BITS;
                 end
             end
             
-            DATA_BITS: begin
+            RX_DATA_BITS: begin
                 if (bit_tick && (frame_counter == DATA_WIDTH - 1)) begin
                     if (PARITY_ENABLE) begin
-                        rx_next_state = PARITY_BIT;
+                        rx_next_state = RX_PARITY_BIT;
                     end else begin
-                        rx_next_state = STOP_BITS;
+                        rx_next_state = RX_STOP_BITS;
                     end
                 end
             end
             
-            PARITY_BIT: begin
+            RX_PARITY_BIT: begin
                 if (bit_tick) begin
-                    rx_next_state = STOP_BITS;
+                    rx_next_state = RX_STOP_BITS;
                 end
             end
             
-            STOP_BITS: begin
+            RX_STOP_BITS: begin
                 if (bit_tick && (frame_counter == FRAME_BITS - 1)) begin
-                    rx_next_state = IDLE;
+                    rx_next_state = RX_IDLE;
                 end
             end
             
             default: begin
-                rx_next_state = IDLE;
+                rx_next_state = RX_IDLE;
             end
         endcase
     end
