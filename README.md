@@ -66,6 +66,15 @@ The UART Controller IP provides a complete serial communication solution with th
 - Bit 5: Frame Error
 - Bit 6: Overrun Error
 
+### Baud Register (BAUD)
+- Bits 15:0: clock cycles per bit (divider), not a rate. For a 100 MHz clock at 115200 bps write 868
+  (100e6 / 115200). Reset value: `CLOCK_FREQUENCY / BAUD_RATE`. Bits 31:16 read as 0.
+- The transmitter and receiver take the divider at the start of each character, so a change applies from the
+  next character. The receiver samples each bit at half the divider.
+
+### FIFO Register (FIFO)
+- Bits 31:0: read/write storage; reset value `FIFO_DEPTH`. Writing it has no effect on the FIFOs.
+
 ### Interrupt Register (INT)
 - Bit 0: TX Empty Interrupt Enable
 - Bit 1: RX Full Interrupt Enable
