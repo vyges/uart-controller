@@ -6,7 +6,8 @@
 //
 // Features:
 // - APB slave interface for register access (no wait states)
-// - Configurable baud rate (9600 to 921600 bps)
+// - Run-time baud divider (BAUD register, clock cycles per bit) for TX
+// - Run-time parity for TX (CTRL bits 3 and 4); parameters set their reset values
 // - TX/RX FIFOs with configurable depth
 // - Interrupt support for TX empty and RX full conditions
 // - Error detection and reporting
@@ -218,7 +219,10 @@ module uart_controller #(
         .reset_n_i(presetn_i),
         .enable_i(ctrl_enable),
         .start_i(uart_tx_start),
-        .data_i(tx_fifo_data_out),
+        .data_i(tx_fifo_data_out[DATA_WIDTH-1:0]),
+        .baud_div_i(baud_q),
+        .parity_en_i(ctrl_q[CTRL_PARITY_EN_BIT]),
+        .parity_odd_i(ctrl_q[CTRL_PARITY_ODD_BIT]),
         .tx_o(uart_tx_o),
         .busy_o(uart_tx_busy)
     );

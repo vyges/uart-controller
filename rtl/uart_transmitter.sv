@@ -1,16 +1,11 @@
 //=============================================================================
 // Module Name: uart_transmitter
 //=============================================================================
-// Description: UART transmitter with configurable baud rate, data width,
-//              stop bits, and parity support.
-//
-// Features:
-// - Configurable baud rate generation
-// - Configurable data width (5-8 bits)
-// - Configurable stop bits (1-2 bits)
-// - Optional parity generation (even/odd)
-// - Busy status indication
-// - Automatic transmission timing
+// Description: UART transmitter. Sends one frame per start pulse: a start bit,
+//              DATA_WIDTH data bits LSB first, an optional parity bit and
+//              STOP_BITS stop bits, each bit baud_div_i clock cycles long.
+//              The divider and the parity settings are taken when the frame
+//              starts and hold for the whole frame.
 //
 // Author: shivaram@vyges.com
 // License: Apache-2.0
@@ -24,172 +19,68 @@ module uart_transmitter #(
     parameter bit PARITY_ENABLE = 1'b0,
     parameter string PARITY_TYPE = "even"
 ) (
-    // Clock and Reset
     input  logic                    clk_i,
     input  logic                    reset_n_i,
-    
-    // Control Interface
     input  logic                    enable_i,
     input  logic                    start_i,
     input  logic [DATA_WIDTH-1:0]   data_i,
-    
-    // UART Interface
+    input  logic [15:0]             baud_div_i,     // clock cycles per bit
+    input  logic                    parity_en_i,
+    input  logic                    parity_odd_i,
     output logic                    tx_o,
     output logic                    busy_o
 );
 
-    // Local parameters
-    localparam int BAUD_DIVIDER = CLOCK_FREQUENCY / BAUD_RATE;
-    localparam int BIT_COUNTER_WIDTH = $clog2(BAUD_DIVIDER);
-    localparam int FRAME_BITS = DATA_WIDTH + STOP_BITS + (PARITY_ENABLE ? 1 : 0);
-    localparam int FRAME_COUNTER_WIDTH = $clog2(FRAME_BITS);
-    
-    // State machine states
-    typedef enum logic [2:0] {
-        TX_IDLE,
-        TX_START_BIT,
-        TX_DATA_BITS,
-        TX_PARITY_BIT,
-        TX_STOP_BITS
-    } tx_state_t;
-    
-    // Internal signals
-    tx_state_t tx_state, tx_next_state;
-    logic [BIT_COUNTER_WIDTH-1:0] bit_counter;
-    logic [FRAME_COUNTER_WIDTH-1:0] frame_counter;
-    logic [DATA_WIDTH-1:0] tx_data_reg;
-    logic [FRAME_BITS-1:0] tx_frame;
-    logic bit_tick;
-    logic parity_bit;
-    
-    // Output assignments
-    assign busy_o = (tx_state != TX_IDLE);
-    assign tx_o = (tx_state == TX_IDLE) ? 1'b1 : tx_frame[0];
-    
-    // Baud rate counter
+    // Frame layout, LSB first: start, data, [parity], stop bits.
+    localparam int FRAME_W = DATA_WIDTH + STOP_BITS + 2;
+
+    logic                tx_busy_q;
+    logic [FRAME_W-1:0]  frame_q;       // bits still to send; frame_q[0] is on the line
+    logic [3:0]          bits_left_q;   // bits after the one on the line
+    logic [15:0]         cnt_q;
+    logic [15:0]         div_q;
+    logic                tx_q;
+    logic                parity_bit;
+    logic [FRAME_W-1:0]  frame_d;
+
+    assign parity_bit = (^data_i) ^ parity_odd_i;
+    assign frame_d = parity_en_i ? {{STOP_BITS{1'b1}}, parity_bit, data_i, 1'b0}
+                                 : {1'b1, {STOP_BITS{1'b1}}, data_i, 1'b0};
+
+    assign busy_o = tx_busy_q;
+    assign tx_o   = tx_q;
+
     always_ff @(posedge clk_i or negedge reset_n_i) begin
         if (!reset_n_i) begin
-            bit_counter <= '0;
-            bit_tick <= 1'b0;
-        end else begin
-            if (tx_state == TX_IDLE) begin
-                bit_counter <= '0;
-                bit_tick <= 1'b0;
+            tx_busy_q   <= 1'b0;
+            frame_q     <= '1;
+            bits_left_q <= '0;
+            cnt_q       <= '0;
+            div_q       <= '0;
+            tx_q        <= 1'b1;
+        end else if (!tx_busy_q) begin
+            tx_q <= 1'b1;
+            if (start_i && enable_i) begin
+                tx_busy_q   <= 1'b1;
+                frame_q     <= frame_d;
+                bits_left_q <= 4'(DATA_WIDTH + STOP_BITS) + {3'b0, parity_en_i};
+                cnt_q       <= '0;
+                div_q       <= baud_div_i;
+                tx_q        <= 1'b0;                 // start bit
+            end
+        end else if (cnt_q == div_q - 16'd1) begin
+            cnt_q <= '0;
+            if (bits_left_q == '0) begin
+                tx_busy_q <= 1'b0;
+                tx_q      <= 1'b1;
             end else begin
-                if (bit_counter == BAUD_DIVIDER - 1) begin
-                    bit_counter <= '0;
-                    bit_tick <= 1'b1;
-                end else begin
-                    bit_counter <= bit_counter + 1;
-                    bit_tick <= 1'b0;
-                end
-            end
-        end
-    end
-    
-    // Frame counter
-    always_ff @(posedge clk_i or negedge reset_n_i) begin
-        if (!reset_n_i) begin
-            frame_counter <= '0;
-        end else begin
-            if (tx_state == TX_IDLE) begin
-                frame_counter <= '0;
-            end else if (bit_tick) begin
-                if (frame_counter == FRAME_BITS - 1) begin
-                    frame_counter <= '0;
-                end else begin
-                    frame_counter <= frame_counter + 1;
-                end
-            end
-        end
-    end
-    
-    // Data register
-    always_ff @(posedge clk_i or negedge reset_n_i) begin
-        if (!reset_n_i) begin
-            tx_data_reg <= '0;
-        end else begin
-            if (start_i && tx_state == TX_IDLE) begin
-                tx_data_reg <= data_i;
-            end
-        end
-    end
-    
-    // Parity calculation
-    always_comb begin
-        if (PARITY_ENABLE) begin
-            if (PARITY_TYPE == "even") begin
-                parity_bit = ^tx_data_reg;
-            end else begin
-                parity_bit = ~^tx_data_reg;
+                bits_left_q <= bits_left_q - 4'd1;
+                frame_q     <= frame_q >> 1;
+                tx_q        <= frame_q[1];
             end
         end else begin
-            parity_bit = 1'b0;
+            cnt_q <= cnt_q + 16'd1;
         end
-    end
-    
-    // Frame construction
-    always_comb begin
-        tx_frame = '1; // Default to idle state
-        if (PARITY_ENABLE) begin
-            tx_frame = {1'b1, {STOP_BITS{1'b1}}, parity_bit, tx_data_reg, 1'b0};
-        end else begin
-            tx_frame = {1'b1, {STOP_BITS{1'b1}}, tx_data_reg, 1'b0};
-        end
-    end
-    
-    // State machine
-    always_ff @(posedge clk_i or negedge reset_n_i) begin
-        if (!reset_n_i) begin
-            tx_state <= TX_IDLE;
-        end else begin
-            tx_state <= tx_next_state;
-        end
-    end
-    
-    // Next state logic
-    always_comb begin
-        tx_next_state = tx_state;
-        
-        case (tx_state)
-            TX_IDLE: begin
-                if (start_i && enable_i) begin
-                    tx_next_state = TX_START_BIT;
-                end
-            end
-            
-            TX_START_BIT: begin
-                if (bit_tick) begin
-                    tx_next_state = TX_DATA_BITS;
-                end
-            end
-            
-            TX_DATA_BITS: begin
-                if (bit_tick && (frame_counter == DATA_WIDTH - 1)) begin
-                    if (PARITY_ENABLE) begin
-                        tx_next_state = TX_PARITY_BIT;
-                    end else begin
-                        tx_next_state = TX_STOP_BITS;
-                    end
-                end
-            end
-            
-            TX_PARITY_BIT: begin
-                if (bit_tick) begin
-                    tx_next_state = TX_STOP_BITS;
-                end
-            end
-            
-            TX_STOP_BITS: begin
-                if (bit_tick && (frame_counter == FRAME_BITS - 1)) begin
-                    tx_next_state = TX_IDLE;
-                end
-            end
-            
-            default: begin
-                tx_next_state = TX_IDLE;
-            end
-        endcase
     end
 
-endmodule 
+endmodule
