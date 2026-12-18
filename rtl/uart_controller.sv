@@ -51,6 +51,7 @@ module uart_controller #(
     // Local parameters
     localparam int BAUD_DIVIDER = CLOCK_FREQUENCY / BAUD_RATE;
     localparam int ADDR_WIDTH = $clog2(FIFO_DEPTH);
+    localparam bit PARITY_ODD_DEFAULT = (PARITY_TYPE == "odd");
     
     // Register addresses
     localparam logic [7:0] CTRL_REG_ADDR   = 8'h00;
@@ -85,6 +86,7 @@ module uart_controller #(
     
     // Internal signals
     logic [31:0] ctrl_reg, stat_reg, baud_reg, fifo_reg, int_reg;
+    logic [1:0]  int_en_reg;   // INT[1:0]: the only stored INT bits; [3:2] are pending status
     logic [7:0]  txdata_reg, rxdata_reg;
     logic        ctrl_enable, ctrl_tx_enable, ctrl_rx_enable;
     logic        ctrl_parity_en, ctrl_parity_odd;
@@ -111,10 +113,10 @@ module uart_controller #(
     // APB interface logic
     always_ff @(posedge pclk_i or negedge presetn_i) begin
         if (!presetn_i) begin
-            ctrl_reg <= 32'h0;
+            ctrl_reg <= {27'h0, PARITY_ODD_DEFAULT, PARITY_ENABLE, 3'b000};
             baud_reg <= BAUD_DIVIDER;
             fifo_reg <= FIFO_DEPTH;
-            int_reg <= 32'h0;
+            int_en_reg <= 2'b00;
             pready_o <= 1'b0;
             pslverr_o <= 1'b0;
         end else begin
@@ -130,7 +132,7 @@ module uart_controller #(
                         TXDATA_REG_ADDR: txdata_reg <= pwdata_i[7:0];
                         BAUD_REG_ADDR: baud_reg <= pwdata_i;
                         FIFO_REG_ADDR: fifo_reg <= pwdata_i;
-                        INT_REG_ADDR: int_reg <= pwdata_i;
+                        INT_REG_ADDR: int_en_reg <= pwdata_i[1:0];
                         default: pslverr_o <= 1'b1;
                     endcase
                 end else begin
@@ -166,8 +168,9 @@ module uart_controller #(
     assign stat_reg[31:7] = 25'h0;
     
     // Interrupt register bit assignments
-    assign int_tx_empty_en = int_reg[INT_TX_EMPTY_EN_BIT];
-    assign int_rx_full_en = int_reg[INT_RX_FULL_EN_BIT];
+    assign int_reg[1:0] = int_en_reg;
+    assign int_tx_empty_en = int_en_reg[INT_TX_EMPTY_EN_BIT];
+    assign int_rx_full_en = int_en_reg[INT_RX_FULL_EN_BIT];
     assign int_reg[INT_TX_EMPTY_PEND_BIT] = int_tx_empty_pend;
     assign int_reg[INT_RX_FULL_PEND_BIT] = int_rx_full_pend;
     assign int_reg[31:4] = 28'h0;
